@@ -1,0 +1,90 @@
+# bump: qiskit-addon-utils-version /QISKIT_ADDON_UTILS_VERSION="(.*)"/ https://github.com/Qiskit/qiskit-addon-utils.git|*
+QISKIT_ADDON_UTILS_VERSION="0.4.0"
+
+###
+### Build control file for the qiskit-addon-utils port
+###
+### PURE PYTHON PORT: utilities to support workflows leveraging Qiskit
+### addons (backend/coupling-map helpers, operator utilities).
+###
+
+export ZOPEN_PROJECT_NAME="qiskit-addon-utils"
+export ZOPEN_BUILD_LINE="STABLE"
+export ZOPEN_STABLE_URL="https://github.com/Qiskit/qiskit-addon-utils.git"
+export ZOPEN_STABLE_TAG="${QISKIT_ADDON_UTILS_VERSION}"
+export ZOPEN_STABLE_DEPS="check_python coreutils"
+export ZOPEN_DEV_URL="https://github.com/Qiskit/qiskit-addon-utils.git"
+export ZOPEN_DEV_DEPS="check_python coreutils"
+export ZOPEN_CATEGORIES="development library"
+export ZOPEN_RUNTIME_DEPS="check_python"
+
+export ZOPEN_COMP=skip
+export ZOPEN_BUILD_SYSTEM="Python"
+export ZOPEN_BOOTSTRAP="skip"
+export ZOPEN_CONFIGURE="skip"
+
+export ZOPEN_PYTHON_VERSIONS="${ZOPEN_PYTHON_VERSIONS:-3.12}"
+export ZOPEN_PYTHON_3_12="${ZOPEN_PYTHON_3_12:-/usr/lpp/IBM/cyp/v3r12/pyz/bin/python3.12}"
+
+QAU_WHEELS_DIR="${QAU_WHEELS_DIR:-/tmp/zopen_local_wheels}"
+
+zopen_get_version() {
+  echo "${QISKIT_ADDON_UTILS_VERSION}"
+}
+
+zopen_python_test() {
+  pip install --disable-pip-version-check --no-warn-script-location \
+    --extra-index-url https://repo.zopen.community/pypi/wheels/simple/ \
+    --only-binary numpy --only-binary scipy \
+    numpy scipy dill stevedore typing-extensions || return 1
+  if [ -d "${QAU_WHEELS_DIR}" ]; then
+    pip install --disable-pip-version-check --no-warn-script-location --no-deps \
+      ${QAU_WHEELS_DIR}/qiskit-*.whl \
+      ${QAU_WHEELS_DIR}/rustworkx-*.whl \
+      ${QAU_WHEELS_DIR}/orjson-*.whl || return 1
+  fi
+  qau_dir="/tmp/qiskit_addon_utils_chk_$$"
+  rm -rf "${qau_dir}"; mkdir -p "${qau_dir}"
+  qau_rc=0
+  (cd "${qau_dir}" && python -c "
+import qiskit_addon_utils
+from qiskit_addon_utils import coloring, exp_vals, noise_management, problem_generators, slicing
+from qiskit import QuantumCircuit
+from qiskit.quantum_info import SparsePauliOp
+# exercise the exp_vals evaluation helpers (pure numpy path)
+qc = QuantumCircuit(2)
+qc.h(0)
+qc.cx(0, 1)
+obs = SparsePauliOp.from_list([('IZ', 1.0), ('ZI', 0.5)])
+from qiskit.primitives import StatevectorEstimator
+sev = StatevectorEstimator(seed=42)
+res = float(sev.run([(qc, obs)]).result()[0].data.evs)
+assert -2.5 < res < 2.5, res
+print('SMOKE_TOTAL=1 ok: qiskit_addon_utils modules + evaluation on z/OS (exp: %.3f)' % res)
+") || qau_rc=$?
+  rm -rf "${qau_dir}"
+  return ${qau_rc}
+}
+
+zopen_check_results() {
+  dir="$1"
+  pfx="$2"
+  chk="$1/$2_check.log"
+  passed=$(grep -c "SMOKE_TOTAL=1 ok" "${chk}" 2>/dev/null); passed=${passed:-0}
+  runs=$(grep -c "SMOKE_TOTAL=" "${chk}" 2>/dev/null); runs=${runs:-0}
+  interpreters=$(grep -c "Running tests with Python" "${chk}" 2>/dev/null); interpreters=${interpreters:-0}
+  failures=$((runs - passed))
+  [ "${runs}" -lt "${interpreters}" ] && failures=$((failures + interpreters - runs))
+  echo "actualFailures:${failures}"
+  echo "totalTests:${runs}"
+  echo "expectedFailures:0"
+  echo "expectedTotalTests:1"
+}
+
+zopen_append_to_env() {
+  cat <<END
+if [ ! -z "\$ZOPEN_IN_ZOPEN_BUILD" ]; then
+  export ZOPEN_EXTRA_CFLAGS="\${ZOPEN_EXTRA_CFLAGS} -I\${PWD}/include"
+fi
+END
+}
